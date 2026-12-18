@@ -1,5 +1,9 @@
 package scopecheck;
 
+import burp.api.montoya.core.ByteArray;
+import burp.api.montoya.ui.UserInterface;
+import burp.api.montoya.ui.editor.EditorOptions;
+import burp.api.montoya.ui.editor.RawEditor;
 import java.awt.*;
 import java.awt.event.*;
 import java.io.File;
@@ -51,7 +55,7 @@ final class Dashboard extends JPanel {
     private boolean settingOutcome;
     private boolean checking;
 
-    Dashboard(Actions actions) {
+    Dashboard(Actions actions, UserInterface burp) {
         super(new BorderLayout(8,8));
         this.actions = actions;
         setBorder(BorderFactory.createEmptyBorder(10,12,10,12));
@@ -63,26 +67,26 @@ final class Dashboard extends JPanel {
         top.add(toolbar,BorderLayout.NORTH); top.add(stats);
         add(top,BorderLayout.NORTH); add(tabs); add(status,BorderLayout.SOUTH);
 
-        pages = new Grid<>(new String[]{"Method","HTTP","Resource","Media type","Linked GETs","Active"},
+        pages = new Grid<>(burp, new String[]{"Method","HTTP","Resource","Media type","Linked GETs","Active"},
                 new int[]{70,55,400,145,90,80}, Row::key,
                 r -> new Object[]{r.method(),r.status(),r.label(),r.type(),r.links().isEmpty() ? "—" :
                         r.covered(snapshot.visited())+" / "+r.links().size(),r.candidate() == null ? "—" : "Ready"},
                 r -> r.detail(snapshot.visited()),"Import captured responses or browse an in-scope application. Select an eligible row to run one HEAD check.");
-        runs = new Grid<>(new String[]{"Checked (UTC)","Resource","Captured","HEAD","Outcome"},new int[]{200,370,90,60,135},
+        runs = new Grid<>(burp, new String[]{"Checked (UTC)","Resource","Captured","HEAD","Outcome"},new int[]{200,370,90,60,135},
                 r -> r.after().url(), r -> new Object[]{r.after().time().toString(),r.after().url(),r.before().method()+" "+r.before().status(),
                 r.after().status(),r.after().status()==200 ? "Headers reviewed" : "Inconclusive"},Run::compare,
                 "Run an active check from the Traffic tab or from Burp's context menu. No automatic requests are sent.");
-        notes = new Grid<>(new String[]{"Evidence","OWASP","Check","Observation","Source","HTTP","Resource"},
+        notes = new Grid<>(burp, new String[]{"Evidence","OWASP","Check","Observation","Source","HTTP","Resource"},
                 new int[]{100,65,80,250,95,55,300}, f -> f.row().key() + f.note().id(),
                 f -> new Object[]{f.note().level(),f.note().category(),f.note().id(),f.note().title(),f.row().source(),
                         f.row().status(),f.row().label()},f -> f.detail() +
                         (snapshot.matched().contains(f) ? "\n\nThe same observation appeared on the captured GET and active HEAD." : ""),
                 "No matching observations. Check the evidence and source filters. A blank list does not establish security.");
-        cases = new Grid<>(new String[]{"ID","OWASP Top 10 · 2025","Available evidence","Manual outcome"},
+        cases = new Grid<>(burp, new String[]{"ID","OWASP Top 10 · 2025","Available evidence","Manual outcome"},
                 new int[]{60,330,300,165},Case::id,c -> new Object[]{c.id(),c.risk(),c.signal(),ledger.manual.get(c.id())},
                 c -> c.id()+"   /   "+c.risk()+"\n\n"+c.check()+"\n\nManual outcome applies to this review session. No automatic pass or fail is assigned.",
                 "Select a category for a black-box test case.");
-        evidence = new Grid<>(new String[]{"Group","Detail","Summary","HTTP","Captured resource"},
+        evidence = new Grid<>(burp, new String[]{"Group","Detail","Summary","HTTP","Captured resource"},
                 new int[]{115,175,280,55,320},Signals.Item::key,
                 i -> new Object[]{i.signal().group(),i.signal().name(),i.signal().summary(),i.row().status(),i.row().label()},
                 Signals.Item::detail, "No matching capture details. Review in-scope traffic or import the site map. JWT review is optional and applies to new captures and imports.");
@@ -105,6 +109,7 @@ final class Dashboard extends JPanel {
         tabs.addTab("OWASP Top 10",page(line(new JLabel("Manual outcome"),outcome,
                 new JLabel("    Select a category to review the external test case.")),cases));
 
+        watch.setToolTipText("Controls Proxy and Repeater capture and the passive Scanner check. Manual actions remain available.");
         watch.addActionListener(e -> actions.watch(watch.isSelected()));
         load.addActionListener(e -> actions.loadMap());
         active.addActionListener(e -> confirm(pages.selected()));
@@ -147,7 +152,7 @@ final class Dashboard extends JPanel {
         page.add(tools, BorderLayout.NORTH);
         JScrollPane rows = new JScrollPane(grid.table);
         rows.setColumnHeaderView(grid.table.getTableHeader());
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT,rows,new JScrollPane(grid.detail));
+        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT,rows,grid.detail.uiComponent());
         split.setResizeWeight(.63); split.setBorder(null);
         page.add(split);
         return page;
@@ -193,7 +198,7 @@ final class Dashboard extends JPanel {
         ledger.clear(); jwt.setSelected(false); actions.reviewJwt(false); group.setSelectedIndex(0);
         filter.setText(""); kind.setSelectedIndex(0); source.setSelectedIndex(0);
         cases.replace(CASES); syncOutcome(); refresh(0); tabs.setSelectedIndex(0);
-        status.setText("Session cleared. Burp history and site map are unchanged.");
+        status.setText("Session cleared. Burp issues, history and site map are unchanged.");
     }
     void refresh(long dropped) {
         snapshot = ledger.snapshot(dropped);
@@ -256,13 +261,15 @@ final class Dashboard extends JPanel {
     static final class Grid<T> {
         List<T> records = List.of();
         final JTable table;
-        final JTextArea detail = area(8);
+        final RawEditor detail;
+        private String shown;
         final AbstractTableModel model;
         final Function<T,String> key;
         final Function<T,String> describe;
         final String empty;
-        Grid(String[] headers, int[] widths, Function<T,String> key, Function<T,Object[]> cells,
+        Grid(UserInterface burp, String[] headers, int[] widths, Function<T,String> key, Function<T,Object[]> cells,
              Function<T,String> describe, String empty) {
+            detail=burp.createRawEditor(EditorOptions.READ_ONLY, EditorOptions.WRAP_LINES);
             this.key=key; this.describe=describe; this.empty=empty;
             model = new AbstractTableModel() {
                 public int getRowCount(){return records.size();}
@@ -290,7 +297,11 @@ final class Dashboard extends JPanel {
         private void show() {
             T r=selected();
             String value=r == null ? empty : describe.apply(r);
-            if (!detail.getText().equals(value)) { detail.setText(value); detail.setCaretPosition(0); }
+            if (!value.equals(shown)) {
+                detail.setContents(ByteArray.byteArray(value.getBytes(StandardCharsets.UTF_8)));
+                detail.setCaretPosition(0);
+                shown=value;
+            }
         }
         void select(String target) {
             int row = 0;

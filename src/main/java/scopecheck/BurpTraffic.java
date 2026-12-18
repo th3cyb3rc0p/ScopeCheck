@@ -8,11 +8,14 @@ import burp.api.montoya.http.message.responses.HttpResponse;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.regex.Pattern;
 import static scopecheck.Model.*;
 
 /** Montoya boundary. Only recheck() sends traffic. */
 final class BurpTraffic {
     static final int SAMPLE = 65536;
+    private static final Pattern METHOD = Pattern.compile("[A-Z]{1,16}");
+    private static final String USER_AGENT = "ScopeCheck/1.1.1";
     private static final Set<String> FIELDS = Set.of("content-type", "content-disposition",
             "content-security-policy", "content-security-policy-report-only", "strict-transport-security",
             "x-content-type-options", "referrer-policy", "permissions-policy", "x-frame-options",
@@ -33,10 +36,14 @@ final class BurpTraffic {
 
     Input read(HttpRequest request, HttpResponse response, Source source) {
         if (request == null || response == null || !request.isInScope()) return null;
+        if (source == Source.PASSIVE && "HEAD".equals(request.method())) {
+            String agent = request.headerValue("User-Agent");
+            if (agent != null && agent.startsWith("ScopeCheck/")) return null;
+        }
         URI u = Address.parse(request.url());
         if (!sameService(u, request.httpService()) || !scoped(u.toString())) return null;
         String method = request.method();
-        if (!method.matches("[A-Z]{1,16}")) method = "OTHER";
+        if (!METHOD.matcher(method).matches()) method = "OTHER";
         Map<String,List<String>> headers = new HashMap<>();
         int total = 0;
         for (HttpHeader h : response.headers()) {
@@ -85,7 +92,7 @@ final class BurpTraffic {
             throw new IllegalStateException("Ineligible or out of scope.");
         // Construct from scratch. Never reuse captured headers, parameters, body or authentication.
         String wire = "HEAD " + Address.path(u) + " HTTP/1.1\r\nHost: " + u.getRawAuthority()
-                + "\r\nUser-Agent: ScopeCheck/1.1.0\r\nAccept: */*\r\n\r\n";
+                + "\r\nUser-Agent: " + USER_AGENT + "\r\nAccept: */*\r\n\r\n";
         HttpService service = HttpService.httpService(u.getHost(), Address.port(u), u.getScheme().equalsIgnoreCase("https"));
         HttpRequest outgoing = HttpRequest.httpRequest(service, wire);
         RequestOptions options = RequestOptions.requestOptions().withRedirectionMode(RedirectionMode.NEVER)

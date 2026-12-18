@@ -27,13 +27,13 @@ final class Report {
         <h1>HTTP response review</h1>
         """;
 
-    private static String e(Object value) {
+    static String escape(Object value) {
         return String.valueOf(value).replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
                 .replace("\"","&quot;").replace("'","&#39;");
     }
     private static void line(StringBuilder b, String tag, Object... cells) {
         b.append("<tr>");
-        for (Object c : cells) b.append('<').append(tag).append('>').append(e(c)).append("</").append(tag).append('>');
+        for (Object c : cells) b.append('<').append(tag).append('>').append(escape(c)).append("</").append(tag).append('>');
         b.append("</tr>");
     }
     static String html(Snapshot s, boolean mask) { return html(s,mask,false); }
@@ -44,7 +44,7 @@ final class Report {
                 ? "Resource " + aliases.computeIfAbsent(r.label(), k -> aliases.size()+1) : r.label();
         var findings = s.findings().stream().filter(f -> !s.dismissed().contains(f))
                 .filter(f -> !paired || s.matched().contains(f)).toList();
-        b.append("<p>").append(paired ? findings.size()+" matched observations" : e(s.stats())).append("</p>Generated ").append(Instant.now()).append("</header>")
+        b.append("<p>").append(paired ? findings.size()+" matched observations" : escape(s.stats())).append("</p>Generated ").append(Instant.now()).append("</header>")
             .append("<h2>Scope and limits</h2><p>")
             .append(paired ? "Only matching header or transport observations from a captured GET and an active HEAD are listed. The traffic and manual review sections cover the full session. " :
                     "Latest retained captures and active results across all filters. ")
@@ -73,10 +73,10 @@ final class Report {
                 if (f.note().level() != level) continue;
                 Note n = f.note(); Row r = f.row();
                 b.append("<article class='").append(level.name().toLowerCase(Locale.ROOT)).append("'><small>")
-                    .append(e(n.category())).append(" &nbsp; / &nbsp; ").append(e(n.id())).append(" &nbsp; / &nbsp; ")
-                    .append(e(r.source())).append(s.matched().contains(f) ? " · Matched GET + HEAD" : "").append(" &nbsp; / &nbsp; HTTP ").append(r.status()).append("</small><h3>")
-                    .append(e(n.title())).append("</h3><code>").append(e(r.method())).append(" ").append(e(where.apply(r)))
-                    .append("</code><p>").append(e(n.evidence())).append("</p><p><b>Action</b> &nbsp; ").append(e(n.fix())).append("</p></article>");
+                    .append(escape(n.category())).append(" &nbsp; / &nbsp; ").append(escape(n.id())).append(" &nbsp; / &nbsp; ")
+                    .append(escape(r.source())).append(s.matched().contains(f) ? " · Matched GET + HEAD" : "").append(" &nbsp; / &nbsp; HTTP ").append(r.status()).append("</small><h3>")
+                    .append(escape(n.title())).append("</h3><code>").append(escape(r.method())).append(" ").append(escape(where.apply(r)))
+                    .append("</code><p>").append(escape(n.evidence())).append("</p><p><b>Action</b> &nbsp; ").append(escape(n.fix())).append("</p></article>");
             }
         }
         if (!paired) {

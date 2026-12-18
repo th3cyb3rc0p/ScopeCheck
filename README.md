@@ -1,4 +1,6 @@
-# ScopeCheck 1.1.0 · Burp Suite HTTP review
+# ScopeCheck – HTTP Security Review
+
+**Version 1.1.1 for Burp Suite Professional**
 
 ScopeCheck pairs an in-scope GET with a single, explicitly requested HEAD. Its **Matched GET + HEAD** view shows which policy observations occurred in both responses. A new capture invalidates the previous match. This gives reviewers a way to check repeatability before exporting a report.
 
@@ -6,15 +8,21 @@ The extension also compares static JavaScript references with recorded traffic, 
 
 ## Get started
 
-1. Build the project as described below or use the packaged extension. In Burp Suite, choose **Extensions → Installed → Add**. Select `ScopeCheck.jar` as a Java extension and finish loading it. Look for **ScopeCheck** in the main tab bar. Do not run the extension JAR as a standalone program.
+1. Build the project as described below or use the packaged extension. In Burp Suite Professional, choose **Extensions → Installed → Add**. Select `ScopeCheck.jar` as a Java extension and finish loading it. Look for **ScopeCheck** in the main tab bar. Do not run the extension JAR as a standalone program.
 2. Set **Target → Scope** to the exact application you are authorized to assess. The extension never adds scope entries.
-3. Browse through Burp or select **ScopeCheck → Import site map** to read existing responses. Live capture watches Proxy, Repeater and Scanner responses while **Watch in-scope traffic** is checked.
+3. Browse through Burp or select **ScopeCheck → Import site map** to read existing responses. Keep **Watch in-scope traffic** checked to process Proxy and Repeater captures and participate in passive audits.
 4. In **Traffic & crawl coverage**, select a row marked **Ready**. Press **Run active HEAD…**, review the URL and confirm. Alternatively, right-click one eligible request and response in Burp and choose **ScopeCheck · Run active HEAD…**.
 5. Open **Capture review**. Choose a group and use **Show capture** to select the corresponding traffic row. JWT summaries are opt-in. To review previously recorded requests, enable **Review JWT metadata** before importing the site map.
 6. Compare the original and new header summaries in **Active results**. Inspect **Findings** for the explanation and recommended action. In **OWASP Top 10**, select each category for a manual black-box test and record the outcome.
 7. Use **Export HTML…** before unloading or clearing the extension. URL aliases are enabled by default. Check **Only matched GET + HEAD findings** to omit single-response observations and heuristics.
 
-The extension uses its own tab and context menu. It does not register an automated Burp Scanner audit check or send findings to the native Issues list.
+## Burp Scanner integration
+
+Burp Suite Professional schedules **ScopeCheck – HTTP Security Review** as a per-request passive check during audits. The check reads only the supplied in-scope exchange. It reports direct observations as informational issues with firm confidence in the observation. Repeated issues with the same name, base URL and details are consolidated. Heuristics and contextual notes stay in the extension. No passive check triggers a HEAD request.
+
+**Evidence in Burp** includes the original request and response. These may contain cookies, tokens, query values and other private information. Review Burp project data and native report settings before sharing. ScopeCheck's URL aliases, dismissals and **Clear** action apply only to the extension's own results and exports. They do not change native issues.
+
+Proxy and Repeater captures, manual reviews, imports and active comparisons populate the ScopeCheck tab. Only the passive Scanner check creates native issues. Clear **Watch in-scope traffic** to pause automatic processing. Manual actions remain available. Each of the five detail panes uses a read-only Burp editor with built-in search.
 
 ## How to reduce false positives
 
@@ -61,9 +69,9 @@ All ten [OWASP Top 10 2025 categories](https://top10.owasp.org/2025/0x00_2025-In
 
 - The active action accepts an in-scope HTTP 200 GET or HEAD with a simple query-free path. It rejects user information, fragments, encoded or masked paths, dot segments, long identifiers, IPv6 literals and unsupported URLs. Only one action can run at a time. Use an ordinary public page whose path contains no sensitive data.
 - A fresh request goes through Burp with no copied cookies, Authorization, Origin, query or body. Redirects are disabled, upstream TLS verification is requested and the response read timeout is eight seconds. Burp session rules, proxy settings and other extensions can independently change traffic. Review them before use.
-- Live processing uses a bounded queue. Each site-map import considers up to 1,000 in-scope nodes and processes up to 1,000 responses. The in-memory view keeps up to 1,000 capture rows and the latest active result per URL for up to 100 URLs. Repeated method, displayed URL, query-presence and status combinations replace earlier captures. No historical timeline is inferred.
+- Live capture queues up to eight exchanges for background processing. The skipped count includes queue overflows. Each site-map import considers up to 1,000 in-scope nodes and processes up to 1,000 responses. The in-memory view keeps up to 1,000 capture rows and the latest active result per URL for up to 100 URLs. Repeated method, displayed URL, query-presence and status combinations replace earlier captures. No historical timeline is inferred.
 - Body analysis is limited to the first 64 KiB of selected text-like captures, interpreted as UTF-8. Content-encoded bodies are skipped. HTML processing examines up to 128 references and retains up to 64 distinct paths per page. JavaScript processing considers 64 static module references at most. Masking, query aggregation and relative URL parsing can affect counts. Times indicate analysis time.
-- Results omit query values, raw headers, cookie values and response bodies. The interface retains hostnames and shortened paths. Unmasked reports can expose business identifiers in ordinary path segments. Keep URL aliases enabled when sharing reports. Full exports include all open observations regardless of screen filters, capture summaries, all retained traffic and manual outcomes. Disabling JWT review stops future processing. Clear the session to remove existing summaries. Matched-only exports still include traffic summaries and manual outcomes.
+- ScopeCheck tab summaries and HTML exports omit query values, raw headers, cookie values and response bodies. The interface retains hostnames and shortened paths. Unmasked reports can expose business identifiers in ordinary path segments. Keep URL aliases enabled when sharing reports. Full exports include all open observations regardless of screen filters, capture summaries, all retained traffic and manual outcomes. Disabling JWT review stops future processing. Clear the session to remove existing summaries. Matched-only exports still include traffic summaries and manual outcomes.
 - Scope changes affect future requests. Clear the session when switching projects or removing scope. **Clear** disables JWT review and discards the extension's in-memory results and manual choices. It leaves Burp history, site map and files alone.
 
 ## Build and verify
@@ -76,7 +84,7 @@ mvn clean verify
 
 Load **`target/ScopeCheck.jar`**. The build uses Java 17 bytecode and the [Montoya API 2026.7](https://central.sonatype.com/artifact/net.portswigger.burp.extensions/montoya-api/2026.7) with provided scope. The main JAR bundles [Google Gson](https://github.com/google/gson) 2.15.0 in a private package and includes its Apache 2.0 license and attribution. The thin original JAR lacks this dependency. Burp supplies Montoya at runtime. Maven downloads build dependencies on the first run. No dependency download occurs in Burp.
 
-The test phase runs a self-contained assertion suite in a separate Java process. A successful run prints a PASS line. The suite uses synthetic responses, a headless Swing interface, Montoya test doubles and an HTTP server bound to 127.0.0.1 on an ephemeral port. It exercises scope enforcement, header comparisons, redirect handling, JWT redaction, module coverage, signal filtering and report privacy. Tests do not launch Burp or contact a remote target. The interface uses desktop APIs shared by Professional and Community. Live compatibility still needs confirmation in the intended Burp environment.
+The test phase runs a self-contained assertion suite in a separate Java process. A successful run prints a PASS line. The suite uses synthetic responses, a headless Swing interface, Montoya test doubles and an HTTP server bound to 127.0.0.1 on an ephemeral port. It exercises the Professional edition check, native editor setup, passive audit scheduling and deduplication, background body extraction, scope enforcement, header comparisons, redirect handling, JWT redaction, module coverage, signal filtering and report privacy. Tests do not launch Burp or contact a remote target. Live compatibility still needs confirmation in Burp Suite Professional.
 
 For troubleshooting, consult [PortSwigger's extension loading guide](https://portswigger.net/burp/documentation/desktop/extend-burp/extensions/creating/loading-in-burp). If a check cannot run, verify target scope, the capture eligibility, TLS trust, session rules and Burp version.
 

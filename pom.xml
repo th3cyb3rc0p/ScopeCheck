@@ -4,8 +4,8 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.github.th3cyb3rc0p</groupId>
   <artifactId>scopecheck</artifactId>
-  <version>1.1.0</version>
-  <name>ScopeCheck</name>
+  <version>1.1.1</version>
+  <name>ScopeCheck – HTTP Security Review</name>
   <description>Compare captured web policy evidence with a scoped HEAD response and export a redacted review.</description>
   <properties>
     <maven.compiler.release>17</maven.compiler.release>

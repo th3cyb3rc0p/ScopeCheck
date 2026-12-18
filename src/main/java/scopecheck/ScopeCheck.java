@@ -1,7 +1,13 @@
 package scopecheck;
 
 import burp.api.montoya.*;
+import burp.api.montoya.core.BurpSuiteEdition;
 import burp.api.montoya.core.ToolType;
+import burp.api.montoya.scanner.AuditResult;
+import burp.api.montoya.scanner.ConsolidationAction;
+import burp.api.montoya.scanner.audit.issues.*;
+import burp.api.montoya.scanner.scancheck.PassiveScanCheck;
+import burp.api.montoya.scanner.scancheck.ScanCheckType;
 import burp.api.montoya.http.handler.*;
 import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.ui.contextmenu.*;
@@ -13,12 +19,13 @@ import javax.swing.*;
 import static scopecheck.Model.*;
 
 /** All automatic work is read-only. The explicit HEAD action is independent of Burp Scanner. */
-public final class ScopeCheck implements BurpExtension, HttpHandler, ContextMenuItemsProvider, Dashboard.Actions {
+public final class ScopeCheck implements BurpExtension, PassiveScanCheck, HttpHandler, ContextMenuItemsProvider, Dashboard.Actions {
+    private static final String NAME = "ScopeCheck – HTTP Security Review";
     private MontoyaApi api;
     private BurpTraffic traffic;
     private Dashboard ui;
     private Timer flush;
-    private final ThreadPoolExecutor reader = worker("capture",64);
+    private final ThreadPoolExecutor reader = worker("capture",8);
     private final ThreadPoolExecutor active = worker("HEAD",1);
     private volatile boolean watching = true, closed;
     private final AtomicBoolean busy = new AtomicBoolean(), loading = new AtomicBoolean();
@@ -32,11 +39,15 @@ public final class ScopeCheck implements BurpExtension, HttpHandler, ContextMenu
                 r -> { Thread t = new Thread(r,"ScopeCheck "+name); t.setDaemon(true); return t; });
     }
     @Override public void initialize(MontoyaApi api) {
+        api.extension().setName(NAME);
+        if (api.burpSuite().version().edition() != BurpSuiteEdition.PROFESSIONAL) {
+            api.logging().logToError("ScopeCheck requires Burp Suite Professional. No checks were registered.");
+            return;
+        }
         this.api=api;
         traffic=new BurpTraffic(api);
-        api.extension().setName("ScopeCheck");
         Runnable build = () -> {
-            ui = new Dashboard(this);
+            ui = new Dashboard(this, api.userInterface());
             api.userInterface().applyThemeToComponent(ui);
             flush = new Timer(500, e -> drain());
             flush.start();
@@ -48,6 +59,7 @@ public final class ScopeCheck implements BurpExtension, HttpHandler, ContextMenu
         api.extension().registerUnloadingHandler(this::unload);
         api.userInterface().registerSuiteTab("ScopeCheck",ui);
         api.userInterface().registerContextMenuItemsProvider(this);
+        api.scanner().registerPassiveScanCheck(this, ScanCheckType.PER_REQUEST);
         api.http().registerHttpHandler(this);
         api.logging().logToOutput("ScopeCheck ready. Set Burp target scope. Only a confirmed active HEAD action sends a request.");
     }
@@ -78,16 +90,57 @@ public final class ScopeCheck implements BurpExtension, HttpHandler, ContextMenu
     @Override public ResponseReceivedAction handleHttpResponseReceived(HttpResponseReceived response) {
         long gen=epoch.get();
         try {
-            if (!closed && watching && response.toolSource().isFromTool(ToolType.PROXY,ToolType.REPEATER,ToolType.SCANNER)) {
-                Input input=traffic.read(response.initiatingRequest(),response,Source.PASSIVE);
-                if (input!=null) reader.execute(() -> {
-                    if (!valid(gen)) return;
-                    try { queue(gen,traffic.analyze(input)); }
-                    catch (RuntimeException ex) { skipped.incrementAndGet(); }
+            // Scanner traffic is handled by doCheck. Leave all header and body extraction to the worker.
+            if (!closed && watching && response.toolSource().isFromTool(ToolType.PROXY,ToolType.REPEATER)
+                    && response.initiatingRequest().isInScope()) {
+                reader.execute(() -> {
+                    if (!valid(gen) || !watching) return;
+                    try {
+                        Input input=traffic.read(response.initiatingRequest(),response,Source.PASSIVE);
+                        queue(gen,traffic.analyze(input));
+                    } catch (RuntimeException ex) { skipped.incrementAndGet(); }
                 });
             }
         } catch (RuntimeException ex) { skipped.incrementAndGet(); }
         return ResponseReceivedAction.continueWith(response,response.annotations());
+    }
+
+    @Override public String checkName() { return NAME; }
+
+    /** Runs on Burp's passive audit scheduler. Only the supplied exchange is inspected. */
+    @Override public AuditResult doCheck(HttpRequestResponse pair) {
+        long gen=epoch.get();
+        if (watching && valid(gen) && pair!=null && pair.hasResponse()) {
+            try {
+                Input input=traffic.read(pair.request(),pair.response(),Source.PASSIVE);
+                Row row=traffic.analyze(input);
+                if (row!=null && watching && valid(gen)) {
+                    queue(gen,row);
+                    String base=Address.origin(input.uri()) + Address.path(input.uri());
+                    var issues=row.notes().stream().filter(n -> n.level()==Level.OBSERVED)
+                            .map(n -> issue(pair,base,row,n)).toList();
+                    return AuditResult.auditResult(issues);
+                }
+            } catch (RuntimeException ex) { skipped.incrementAndGet(); }
+        }
+        return AuditResult.auditResult(List.of());
+    }
+
+    private static AuditIssue issue(HttpRequestResponse pair, String base, Row row, Note note) {
+        String detail = "<p>" + row.method() + " / HTTP " + row.status() + " / " + note.id()
+                + "</p><p>" + Report.escape(note.evidence()) + "</p>";
+        return AuditIssue.auditIssue("ScopeCheck · " + note.title(), detail, Report.escape(note.fix()), base,
+                AuditIssueSeverity.INFORMATION, AuditIssueConfidence.FIRM,
+                "This observation describes one HTTP response. Its impact depends on the application.",
+                "Verify the intended browser and server policy before making changes.",
+                AuditIssueSeverity.INFORMATION, List.of(pair));
+    }
+
+    @Override public ConsolidationAction consolidateIssues(AuditIssue previous, AuditIssue next) {
+        if (previous.name().equals(next.name()) && previous.baseUrl().equals(next.baseUrl())
+                && java.util.Objects.equals(previous.detail(),next.detail()))
+            return ConsolidationAction.KEEP_EXISTING;
+        return ConsolidationAction.KEEP_BOTH;
     }
 
     @Override public List<Component> provideMenuItems(ContextMenuEvent event) {
@@ -144,8 +197,7 @@ public final class ScopeCheck implements BurpExtension, HttpHandler, ContextMenu
                     for (var pair : entries) {
                         if (!valid(gen) || n>=Ledger.MAX_ROWS) break;
                         try {
-                            if (!pair.hasResponse() || ("HEAD".equals(pair.request().method())
-                                    && "ScopeCheck/1.1.0".equals(pair.request().headerValue("User-Agent")))) continue;
+                            if (!pair.hasResponse()) continue;
                             Row r=traffic.analyze(traffic.read(pair.request(),pair.response(),Source.PASSIVE));
                             if (r!=null) { queue(gen,r); n++; }
                         } catch (RuntimeException ex) { skipped.incrementAndGet(); }

@@ -93,7 +93,7 @@ final class SignalsTest {
                 public void loadMap(){}
                 public void clear(){}
                 public void send(Row row){throw new AssertionError("review sent traffic");}
-            });
+            }, IntegrationTest.testUi());
             check(!ui.jwt.isSelected(),"opt-in JWT");
             ui.accept(access); ui.accept(a); ui.refresh(0);
             ui.group.setSelectedItem(Signals.JWT);

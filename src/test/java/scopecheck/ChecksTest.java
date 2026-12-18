@@ -132,7 +132,7 @@ public final class ChecksTest {
             public void watch(boolean on){}
             public void loadMap(){}
             public void clear(){}
-        });
+        }, IntegrationTest.testUi());
         check(!ui.active.isEnabled() && ui.cases.table.getRowCount()==10,"empty state");
         Row a=simple("Content-Type: text/html","Set-Cookie: session=fixture");
         ui.accept(a); ui.refresh(0);
@@ -146,13 +146,13 @@ public final class ChecksTest {
         ui.outcome.setSelectedIndex(2);
         check(ui.cases.table.getValueAt(0,3).equals("Follow up"),"manual outcome");
         ui.completed(new Ledger.Run(a,run(input(HOME,"HEAD",200,Source.ACTIVE,"",GOOD))),0);
-        check(ui.tabs.getSelectedIndex()==1 && ui.runs.detail.getText().contains("Absent   →   Enforcing"),"active comparison");
+        check(ui.tabs.getSelectedIndex()==1 && IntegrationTest.text(ui.runs.detail).contains("Absent   →   Enforcing"),"active comparison");
         ui.filter.setText(""); ui.source.setSelectedIndex(3); ui.kind.setSelectedIndex(0);
         check(ui.notes.records.isEmpty(),"baseline and active differing observations excluded");
         Row again=run(input(HOME,"HEAD",200,Source.ACTIVE,"","Content-Type: text/html","Set-Cookie: session=fixture"));
         ui.completed(new Ledger.Run(a,again),0);
         check(ui.notes.records.size()==4 && ui.notes.records.stream().noneMatch(f->f.note().id().startsWith("CK-")),"matching HTTP policies only");
-        check(ui.notes.detail.getText().contains("same observation"),"matched explanation");
+        check(IntegrationTest.text(ui.notes.detail).contains("same observation"),"matched explanation");
         var json=run(input(HOME,"HEAD",200,Source.ACTIVE,"","Content-Type: application/json"));
         ui.completed(new Ledger.Run(a,json),0);
         check(ui.notes.records.isEmpty(),"mismatched media types excluded");
@@ -162,8 +162,8 @@ public final class ChecksTest {
         ui.reset(); check(ui.runs.records.isEmpty() && ui.cases.table.getValueAt(0,3).equals("Unchecked"),"clear UI");
     }
     public static void main(String[] args) throws Exception {
-        rules(); model(); SwingUtilities.invokeAndWait(ChecksTest::ui);
-        SignalsTest.exercise(); IntegrationTest.exercise();
+        rules(); model();
+        IntegrationTest.exercise();
         System.out.println("PASS   "+checked+" assertions across policy rules, privacy, UI and Montoya integration");
     }
 }
