@@ -1,0 +1,4 @@
+This distribution includes Google Gson 2.15.0, Copyright Google Inc.
+https://github.com/google/gson
+Gson is distributed under Apache License 2.0. See GSON-LICENSE.txt.
+Its Java package is relocated for isolation from the host application.
